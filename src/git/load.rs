@@ -96,7 +96,7 @@ pub async fn snapshot(git: &Git, ctx: &RepoCtx, log_opts: &LogOpts) -> RepoSnaps
         snap.reflog = parse::reflog(&raw);
     }
     if let Ok(raw) = activity_r {
-        let (buckets, authors) = parse::activity(&raw, chrono::Utc::now().timestamp(), ACTIVITY_DAYS);
+        let (buckets, authors) = parse::activity(&raw, jiff::Timestamp::now().as_second(), ACTIVITY_DAYS);
         snap.activity = buckets;
         snap.authors = authors;
     } else {

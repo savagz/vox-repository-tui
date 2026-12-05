@@ -1,4 +1,4 @@
-use chrono::Local;
+use jiff::Timestamp;
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
@@ -74,6 +74,6 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         let st = if dirty == 0 { Status::Ok } else { Status::Warning };
         pilots.push(Span::styled(format!("{} {}  ", glyph::LED_ON, i18n::fill(app.t(Key::WsDirtyTpl), &[&dirty.to_string()])), theme.style_for(st)));
     }
-    pilots.push(Span::styled(Local::now().format("%H:%M:%S").to_string(), theme.readout_style()));
+    pilots.push(Span::styled(crate::clock::local(Timestamp::now(), "%H:%M:%S"), theme.readout_style()));
     frame.render_widget(Paragraph::new(Line::from(pilots)).alignment(Alignment::Right), cols[1]);
 }

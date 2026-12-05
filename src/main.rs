@@ -1,4 +1,5 @@
 mod app;
+mod clock;
 mod config;
 mod deps;
 mod event;

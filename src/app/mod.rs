@@ -12,7 +12,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
+use jiff::Timestamp;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::sync::mpsc;
 
@@ -58,7 +58,7 @@ pub enum PendingAction {
 
 #[derive(Debug, Clone)]
 pub struct LogEntry {
-    pub time: DateTime<Local>,
+    pub time: Timestamp,
     pub desc: String,
     pub ok: bool,
     pub output: String,
@@ -154,7 +154,7 @@ impl App {
         if self.cmd_log.len() >= LOG_CAPACITY {
             self.cmd_log.pop_front();
         }
-        self.cmd_log.push_back(LogEntry { time: Local::now(), desc: desc.to_string(), ok, output: output.trim_end().to_string() });
+        self.cmd_log.push_back(LogEntry { time: Timestamp::now(), desc: desc.to_string(), ok, output: output.trim_end().to_string() });
     }
 
     /// Lanza una operación de escritura sobre el repo abierto.
@@ -465,7 +465,7 @@ impl App {
     fn open_command_log(&mut self) {
         let mut text = String::new();
         for e in self.cmd_log.iter().rev() {
-            text.push_str(&format!("{} {} {}\n", e.time.format("%H:%M:%S"), if e.ok { "✔" } else { "✘" }, e.desc));
+            text.push_str(&format!("{} {} {}\n", crate::clock::local(e.time, "%H:%M:%S"), if e.ok { "✔" } else { "✘" }, e.desc));
             for l in e.output.lines().take(40) {
                 text.push_str(&format!("    {l}\n"));
             }

@@ -23,7 +23,7 @@ pub fn ago(lang: Lang, ts: i64, now: i64) -> String {
 }
 
 pub fn now() -> i64 {
-    chrono::Utc::now().timestamp()
+    jiff::Timestamp::now().as_second()
 }
 
 /// Recorta a `max` columnas con "…" (ancho por carácter, sin medir CJK).

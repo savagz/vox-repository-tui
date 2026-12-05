@@ -18,8 +18,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
-directories = "5"
-chrono = "0.4"
+directories = "6"
+jiff = "1.1"
 libc = "0.2"
 
 [dev-dependencies]
