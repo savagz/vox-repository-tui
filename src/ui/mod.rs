@@ -19,6 +19,10 @@ use tabs::Tab;
 
 const SIDEBAR_WIDTH: u16 = 24;
 const HEADER_HEIGHT: u16 = 3;
+/// Fila libre entre el tablero y la barra de atajos, para que sus marcos no
+/// queden pegados. Sólo con alto suficiente: en terminales chicas cada fila
+/// del tablero vale más que el aire.
+const HELP_BAR_GAP_MIN_HEIGHT: u16 = 24;
 
 pub fn draw(frame: &mut Frame, app: &App) {
     // Fondo de chapa uniforme: sin esto los huecos entre paneles muestran el
@@ -28,6 +32,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     let op = app.repo.as_ref().map(|r| r.snap.op).unwrap_or_default();
     let banner_height = if op != OpState::None { 1 } else { 0 };
     let help_bar_height = widgets::help_bar::height_for(app, frame.area().width);
+    let gap = u16::from(frame.area().height >= HELP_BAR_GAP_MIN_HEIGHT);
 
     let rows = Layout::default()
         .direction(Direction::Vertical)
@@ -35,6 +40,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             Constraint::Length(HEADER_HEIGHT),
             Constraint::Length(banner_height),
             Constraint::Min(0),
+            Constraint::Length(gap),
             Constraint::Length(help_bar_height),
         ])
         .split(frame.area());
@@ -51,7 +57,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     widgets::sidebar::render(frame, cols[0], app);
     draw_body(frame, cols[1], app);
-    widgets::help_bar::render(frame, rows[3], app);
+    widgets::help_bar::render(frame, rows[4], app);
 
     if let Some(modal) = &app.modal {
         let (theme, lang) = (&app.theme, app.lang);
