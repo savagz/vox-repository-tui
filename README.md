@@ -72,7 +72,7 @@ tar -xzf voxrepository-tui-<tag>-<platform>.tar.gz
 sudo install -m 0755 voxrepository-tui-<tag>-<platform>/voxrepository-tui /usr/local/bin/
 ```
 
-Packages published by the current `release` workflow (releases after v0.2.0) carry a signed provenance attestation, which can be checked with the GitHub CLI:
+Packages published by the current `release` workflow (v1.0.0 and later) carry a signed provenance attestation, which can be checked with the GitHub CLI:
 
 ```sh
 gh attestation verify voxrepository-tui-<tag>-<platform>.tar.gz --repo savagz/vox-repository-tui
