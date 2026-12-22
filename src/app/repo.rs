@@ -266,8 +266,8 @@ impl App {
     }
 
     pub(crate) fn poll_repo(&mut self) {
-        let status_secs = self.config.poll.status_secs.max(1);
-        let snapshot_secs = self.config.poll.snapshot_secs.max(2);
+        let status_secs = self.config.poll.status_secs;
+        let snapshot_secs = self.config.poll.snapshot_secs;
         let fetch_mins = self.config.poll.auto_fetch_mins;
         let busy = self.busy > 0;
         let Some(repo) = &mut self.repo else { return };

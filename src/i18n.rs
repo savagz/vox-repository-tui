@@ -345,6 +345,7 @@ catalog! {
     CfgLanguageHint => ("← → cambia entre español e inglés.", "← → switches between Spanish and English."),
     CfgErrNumber => ("{}: tiene que ser un número", "{}: must be a number"),
     CfgErrMin => ("{}: el mínimo es {}", "{}: the minimum is {}"),
+    CfgErrMax => ("{}: el máximo es {}", "{}: the maximum is {}"),
 
     // -- barra de ayuda --
     HbNotice => (" AVISO ", " NOTICE "),

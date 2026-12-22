@@ -72,11 +72,17 @@ tar -xzf voxrepository-tui-<tag>-<platform>.tar.gz
 sudo install -m 0755 voxrepository-tui-<tag>-<platform>/voxrepository-tui /usr/local/bin/
 ```
 
+Packages published by the current `release` workflow (releases after v0.2.0) carry a signed provenance attestation, which can be checked with the GitHub CLI:
+
+```sh
+gh attestation verify voxrepository-tui-<tag>-<platform>.tar.gz --repo savagz/vox-repository-tui
+```
+
 ### Publishing a release
 
 1. Bump `version` in `Cargo.toml` and commit.
 2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. The `release` workflow creates the release, then builds, tests and uploads the Linux and macOS packages. It can also be run manually (`workflow_dispatch`) to build without publishing.
+3. The `release` workflow builds and tests the Linux and macOS packages, signs their provenance and, once every platform has built, creates the release with them. It can also be run manually (`workflow_dispatch`) to build without publishing.
 
 ## Build and run
 
@@ -197,4 +203,4 @@ Irreversible actions (hard reset, cleaning untracked files, force deleting a bra
 
 Settings are edited with `F2` and saved to the user configuration directory (`~/Library/Application Support/voxrepository-tui/config.toml` on macOS, `~/.config/voxrepository-tui/config.toml` on Linux). See [`config/voxrepository.example.toml`](config/voxrepository.example.toml) for every option. Development builds also read `config/voxrepository.toml` from the current directory.
 
-Logs are written to the user data directory (`voxrepository-tui.log`), never to the terminal. Set `RUST_LOG=debug` for more detail.
+Logs are written to the user data directory (`voxrepository-tui.log.<date>`, one file per day, last 7 kept), never to the terminal. The directory is only readable by its owner. Set `RUST_LOG=debug` for more detail.

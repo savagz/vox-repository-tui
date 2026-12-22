@@ -79,7 +79,33 @@ impl Default for UiConfig {
     }
 }
 
+/// Tope de los intervalos de refresco y de los timeouts, en segundos.
+const MAX_SECS: u64 = 3600;
+
+/// Tope del fetch automático, en minutos (un día).
+const MAX_FETCH_MINS: u64 = 1440;
+
+/// Mínimo de `tick_rate_ms`: `tokio::time::interval` hace panic con período 0 y
+/// un valor muy bajo redibuja sin parar.
+const MIN_TICK_MS: u64 = 50;
+
+/// Tope de `tick_rate_ms`: el tick es el que dispara los refrescos.
+const MAX_TICK_MS: u64 = MAX_SECS * 1000;
+
 impl Config {
+    /// Acota los valores que vienen de un archivo escrito a mano. En
+    /// `auto_fetch_mins` el 0 se respeta: significa "nunca".
+    fn sanitized(mut self) -> Self {
+        self.poll.status_secs = self.poll.status_secs.clamp(1, MAX_SECS);
+        self.poll.snapshot_secs = self.poll.snapshot_secs.clamp(2, MAX_SECS);
+        self.poll.workspace_secs = self.poll.workspace_secs.clamp(5, MAX_SECS);
+        self.poll.auto_fetch_mins = self.poll.auto_fetch_mins.min(MAX_FETCH_MINS);
+        self.git.command_timeout_secs = self.git.command_timeout_secs.clamp(1, MAX_SECS);
+        self.git.network_timeout_secs = self.git.network_timeout_secs.clamp(1, MAX_SECS);
+        self.ui.tick_rate_ms = self.ui.tick_rate_ms.clamp(MIN_TICK_MS, MAX_TICK_MS);
+        self
+    }
+
     /// `Ok(None)`: no hay archivo, se usan los valores por defecto.
     pub fn load() -> Result<Option<Self>> {
         let Some(path) = Self::existing_path() else {
@@ -87,7 +113,7 @@ impl Config {
         };
         let raw = std::fs::read_to_string(&path).wrap_err_with(|| format!("no se pudo leer la config en {}", path.display()))?;
         let config: Config = toml::from_str(&raw).wrap_err_with(|| format!("config inválida en {}", path.display()))?;
-        Ok(Some(config))
+        Ok(Some(config.sanitized()))
     }
 
     pub fn save(&self) -> Result<PathBuf> {
@@ -301,20 +327,23 @@ impl ConfigForm {
 
     fn build(&self) -> Result<Config, String> {
         let lang = self.language;
-        let num = |f: ConfigField, min: u64| -> Result<u64, String> {
+        let num = |f: ConfigField, min: u64, max: u64| -> Result<u64, String> {
             let v: u64 = self.values[f as usize].trim().parse().map_err(|_| i18n::fill(i18n::t(lang, Key::CfgErrNumber), &[f.label(lang)]))?;
             if v < min {
                 return Err(i18n::fill(i18n::t(lang, Key::CfgErrMin), &[f.label(lang), &min.to_string()]));
+            }
+            if v > max {
+                return Err(i18n::fill(i18n::t(lang, Key::CfgErrMax), &[f.label(lang), &max.to_string()]));
             }
             Ok(v)
         };
         let mut c = self.base.clone();
         c.workspace.roots = self.values[0].split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-        c.workspace.max_depth = num(ConfigField::MaxDepth, 0)? as usize;
-        c.poll.status_secs = num(ConfigField::StatusSecs, 1)?;
-        c.poll.auto_fetch_mins = num(ConfigField::AutoFetch, 0)?;
-        c.git.log_limit = num(ConfigField::LogLimit, 10)? as usize;
-        c.git.network_timeout_secs = num(ConfigField::NetTimeout, 5)?;
+        c.workspace.max_depth = num(ConfigField::MaxDepth, 0, u64::MAX)? as usize;
+        c.poll.status_secs = num(ConfigField::StatusSecs, 1, MAX_SECS)?;
+        c.poll.auto_fetch_mins = num(ConfigField::AutoFetch, 0, MAX_FETCH_MINS)?;
+        c.git.log_limit = num(ConfigField::LogLimit, 10, u64::MAX)? as usize;
+        c.git.network_timeout_secs = num(ConfigField::NetTimeout, 5, MAX_SECS)?;
         c.ui.language = lang;
         Ok(c)
     }
@@ -336,6 +365,31 @@ mod tests {
     fn el_ejemplo_es_valido() {
         let c: Config = toml::from_str(include_str!("../config/voxrepository.example.toml")).unwrap();
         assert_eq!(c.workspace.roots, vec!["~/CodeDev"]);
+    }
+
+    #[test]
+    fn acota_valores_absurdos_al_cargar() {
+        let zeros = "[poll]\nstatus_secs = 0\nsnapshot_secs = 0\nworkspace_secs = 0\nauto_fetch_mins = 0\n\n[git]\ncommand_timeout_secs = 0\nnetwork_timeout_secs = 0\n\n[ui]\ntick_rate_ms = 0\n";
+        let c = toml::from_str::<Config>(zeros).unwrap().sanitized();
+        assert_eq!((c.poll.status_secs, c.poll.snapshot_secs, c.poll.workspace_secs, c.poll.auto_fetch_mins), (1, 2, 5, 0));
+        assert_eq!((c.git.command_timeout_secs, c.git.network_timeout_secs, c.ui.tick_rate_ms), (1, 1, MIN_TICK_MS));
+
+        let huge = zeros.replace("= 0", "= 9223372036854775807");
+        let c = toml::from_str::<Config>(&huge).unwrap().sanitized();
+        assert_eq!((c.poll.status_secs, c.poll.snapshot_secs, c.poll.workspace_secs, c.poll.auto_fetch_mins), (MAX_SECS, MAX_SECS, MAX_SECS, MAX_FETCH_MINS));
+        assert_eq!((c.git.command_timeout_secs, c.git.network_timeout_secs, c.ui.tick_rate_ms), (MAX_SECS, MAX_SECS, MAX_TICK_MS));
+
+        assert_eq!(Config::default().sanitized(), Config::default());
+    }
+
+    #[test]
+    fn el_formulario_rechaza_valores_fuera_de_rango() {
+        let mut form = ConfigForm::new(&Config::default());
+        assert!(form.build().is_ok());
+        form.values[ConfigField::StatusSecs as usize] = "3601".into();
+        assert!(form.build().is_err());
+        form.values[ConfigField::StatusSecs as usize] = "0".into();
+        assert!(form.build().is_err());
     }
 
     #[test]

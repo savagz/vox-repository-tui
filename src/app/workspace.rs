@@ -229,7 +229,7 @@ impl App {
     }
 
     pub(crate) fn poll_workspace(&mut self) {
-        let secs = self.config.poll.workspace_secs.max(5);
+        let secs = self.config.poll.workspace_secs;
         if self.active_tab != crate::ui::tabs::Tab::Workspace || self.ws.scanning || self.ws.pending > 0 {
             return;
         }

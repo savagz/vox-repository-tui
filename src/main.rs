@@ -10,6 +10,7 @@ mod setup;
 mod theme;
 mod ui;
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -97,7 +98,13 @@ async fn main() -> Result<()> {
 
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, open).await;
-    ratatui::restore();
+    // Si la terminal ya se cerró no hay nada que restaurar, y tanto
+    // `ratatui::restore` como el `Drop` de `Terminal` lo avisan con `eprintln!`,
+    // que sin stderr hace panic y termina el proceso con SIGABRT.
+    if let Err(e) = ratatui::try_restore() {
+        tracing::warn!(error = %e, "no se pudo restaurar la terminal");
+        std::mem::forget(terminal);
+    }
     result
 }
 
@@ -145,7 +152,7 @@ async fn run(terminal: &mut ratatui::DefaultTerminal, open: Option<PathBuf>) -> 
         }
     }
 
-    let tick_rate = Duration::from_millis(config.ui.tick_rate_ms.max(50));
+    let tick_rate = Duration::from_millis(config.ui.tick_rate_ms);
     spawn_tick_task(tx.clone(), tick_rate);
 
     let mut app = App::new(config, tx.clone(), system_check);
@@ -189,17 +196,28 @@ fn run_interactive(
     app: &App,
 ) -> std::result::Result<(), String> {
     input.stop();
-    ratatui::restore();
+    if let Err(e) = ratatui::try_restore() {
+        tracing::warn!(error = %e, "no se pudo restaurar la terminal");
+    }
     INTERACTIVE.store(true, Ordering::SeqCst);
     let status = std::process::Command::new("sh").arg("-c").arg(script).arg("sh").args(args).current_dir(cwd).status();
     if pause {
-        println!("\n{}", app.t(i18n::Key::PressEnter));
+        // `println!` haría panic si la terminal se cerró durante el comando.
+        let _ = writeln!(std::io::stdout(), "\n{}", app.t(i18n::Key::PressEnter));
         let mut discard = String::new();
         let _ = std::io::stdin().read_line(&mut discard);
     }
     INTERACTIVE.store(false, Ordering::SeqCst);
-    *terminal = ratatui::init();
-    input.start();
+    match ratatui::try_init() {
+        Ok(fresh) => {
+            *terminal = fresh;
+            input.start();
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "no se pudo recuperar la terminal, se cierra la TUI");
+            input.request_shutdown();
+        }
+    }
     match status {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(i18n::fill(app.t(i18n::Key::InteractiveExitTpl), &[&s.code().unwrap_or(-1).to_string()])),
@@ -220,20 +238,16 @@ impl Input {
     fn start(&mut self) {
         if self.handle.is_none() {
             let tx = self.tx.clone();
-            self.handle = Some(tokio::spawn(async move {
-                let mut stream = EventStream::new();
-                while let Some(Ok(evt)) = stream.next().await {
-                    let ev = match evt {
-                        Event::Key(key) => AppEvent::Key(key),
-                        Event::Resize(..) => AppEvent::Redraw,
-                        _ => continue,
-                    };
-                    if tx.send(ev).await.is_err() {
-                        break;
-                    }
-                }
-            }));
+            self.handle = Some(tokio::spawn(forward_input(EventStream::new(), tx)));
         }
+    }
+
+    /// Pide salir sin bloquear el bucle principal, que es quien vacía el canal.
+    fn request_shutdown(&self) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let _ = tx.send(AppEvent::Shutdown).await;
+        });
     }
 
     fn stop(&mut self) {
@@ -241,6 +255,34 @@ impl Input {
             handle.abort();
         }
     }
+}
+
+/// Reenvía teclas y cambios de tamaño al bucle principal. Si la terminal deja
+/// de entregar eventos (error de lectura o fin del stream) se pide salir: sin
+/// teclado la TUI no se podría cerrar ni con `q`.
+async fn forward_input<S>(mut stream: S, tx: mpsc::Sender<AppEvent>)
+where
+    S: futures_util::Stream<Item = std::io::Result<Event>> + Unpin,
+{
+    loop {
+        let event = match stream.next().await {
+            Some(Ok(Event::Key(key))) => AppEvent::Key(key),
+            Some(Ok(Event::Resize(..))) => AppEvent::Redraw,
+            Some(Ok(_)) => continue,
+            Some(Err(e)) => {
+                tracing::error!(error = %e, "no se pudo leer el teclado, se cierra la TUI");
+                break;
+            }
+            None => {
+                tracing::warn!("la terminal dejó de enviar eventos, se cierra la TUI");
+                break;
+            }
+        };
+        if tx.send(event).await.is_err() {
+            return;
+        }
+    }
+    let _ = tx.send(AppEvent::Shutdown).await;
 }
 
 fn spawn_tick_task(tx: mpsc::Sender<AppEvent>, tick_rate: Duration) {
@@ -284,4 +326,29 @@ fn spawn_signal_task(tx: mpsc::Sender<AppEvent>) {
             let _ = tx.send(AppEvent::Shutdown).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    #[tokio::test]
+    async fn pide_salir_si_la_terminal_deja_de_entregar_eventos() {
+        let events = vec![
+            Ok(Event::Key(KeyEvent::from(KeyCode::Char('a')))),
+            Ok(Event::Resize(80, 24)),
+            Err(std::io::Error::other("terminal cerrada")),
+        ];
+        let (tx, mut rx) = mpsc::channel(8);
+        forward_input(futures_util::stream::iter(events), tx).await;
+        assert!(matches!(rx.recv().await, Some(AppEvent::Key(_))));
+        assert!(matches!(rx.recv().await, Some(AppEvent::Redraw)));
+        assert!(matches!(rx.recv().await, Some(AppEvent::Shutdown)));
+        assert!(rx.recv().await.is_none());
+
+        let (tx, mut rx) = mpsc::channel(8);
+        forward_input(futures_util::stream::iter(Vec::<std::io::Result<Event>>::new()), tx).await;
+        assert!(matches!(rx.recv().await, Some(AppEvent::Shutdown)));
+    }
 }
